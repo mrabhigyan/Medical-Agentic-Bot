@@ -63,6 +63,8 @@ Medical-Agentic-Bot/
 │   └── style.css       # UI styling
 ├── templates/
 │   └── index.html      # MedGuide AI single-page interface
+├── eval/
+│   └── evaluate_rag.py # Multi-turn coreference, topic-switch, & 16-query router benchmark
 ├── ingest.py           # PyMuPDF sliding-window chunker & Pinecone batch uploader
 ├── .env.example        # Environment variable template
 └── requirements.txt    # Python dependencies
@@ -102,6 +104,14 @@ uvicorn app.main:app --reload --port 8000
 ```
 
 Open `http://localhost:8000` in your browser.
+
+### 4. Run the RAG Diagnostic & Regression Suite
+
+```bash
+python eval/evaluate_rag.py
+```
+
+Verifies multi-turn coreference recovery, mid-thread topic-switch preservation, and the 16-query A–B vs. C–Z cosine similarity distribution across the router boundary.
 
 ---
 

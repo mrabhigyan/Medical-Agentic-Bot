@@ -36,7 +36,7 @@ def main():
 
     parser.add_argument(
         "--pdf",
-        default="data/medical_book.pdf",
+        default="data/Medical_book.pdf",
         help="Path to your medical PDF.",
     )
 
