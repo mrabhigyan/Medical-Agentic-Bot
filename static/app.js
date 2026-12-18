@@ -227,7 +227,10 @@ $("chatForm").addEventListener("submit", async (event) => {
 
                 if (source.type === "pdf") {
                     item.textContent =
-                        `PDF — page ${source.page ?? "unknown"}`;
+                        `PDF — page ${source.page ?? "unknown"}` +
+                        (source.score != null
+                            ? ` · relevance ${source.score}`
+                            : "");
                 } else if (source.url) {
                     const link = document.createElement("a");
                     link.href = source.url;

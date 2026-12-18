@@ -1,5 +1,6 @@
 
 import base64
+import re
 import secrets
 import uuid
 from pathlib import Path
@@ -235,6 +236,10 @@ def home():
 def health():
     return {
         "status": "ok",
+        "configured": bool(
+            settings.gemini_api_key
+            and settings.pinecone_api_key
+        ),
         "gemini_configured": bool(
             settings.gemini_api_key
         ),
@@ -245,6 +250,23 @@ def health():
             settings.tavily_api_key
         ),
     }
+
+
+def filter_cited_pdf_sources(answer_text: str, kb_items: list) -> list:
+    """Keep only PDF pages actually cited as [PDF p.N] in the generated answer."""
+    cited_pages: set[int] = set()
+    for bracket in re.findall(r"\[PDF[^\]]+\]", answer_text or ""):
+        for num in re.findall(r"\b(\d{1,4})\b", bracket):
+            cited_pages.add(int(num))
+
+    seen_pages: set[int | None] = set()
+    filtered = []
+    for item in kb_items:
+        page = item.get("page")
+        if page in cited_pages and page not in seen_pages:
+            seen_pages.add(page)
+            filtered.append(item)
+    return filtered
 
 
 # --------------------------------------------------
@@ -319,10 +341,15 @@ def chat(
             config=config,
         )
 
-        # Prepare source information.
+        # Prepare source information (only PDF pages actually cited inline).
         sources = []
+        answer_text = state.get("answer", "")
+        cited_kb = filter_cited_pdf_sources(
+            answer_text,
+            state.get("kb", []),
+        )
 
-        for item in state.get("kb", []):
+        for item in cited_kb:
             sources.append(
                 {
                     "type": "pdf",
@@ -358,6 +385,10 @@ def chat(
 
         return {
             "answer": state.get("answer", ""),
+            "rewritten_query": state.get(
+                "rewritten_query",
+                payload.message,
+            ),
             "sources": sources,
             "tools": tools_used,
             "conversation_id": thread_id,

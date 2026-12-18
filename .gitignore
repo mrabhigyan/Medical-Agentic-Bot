@@ -218,3 +218,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+# Local SQLite conversation checkpoints & local backups
+*.db
+*.db-shm
+*.db-wal
+backups_baseline/

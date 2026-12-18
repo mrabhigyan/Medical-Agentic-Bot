@@ -1,5 +1,5 @@
 import sqlite3
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from langgraph.graph import StateGraph, END
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -56,28 +56,101 @@ class State(TypedDict):
     web: list
     answer: str
     route: str
+    rewritten_query: NotRequired[str]
+
+
+def rewrite_query(
+    question: str,
+    history: list,
+    image_description: str = "",
+) -> str:
+    """Rewrite a conversational follow-up into a standalone medical search query."""
+    base = (question + " " + image_description).strip()
+
+    if not history or not settings.gemini_api_key:
+        return base
+
+    recent = []
+    for item in history[-6:]:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role", "")
+        content = (item.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            snippet = content[:400] + ("..." if len(content) > 400 else "")
+            recent.append(f"{role.upper()}: {snippet}")
+
+    if not recent:
+        return base
+
+    try:
+        model = ChatGoogleGenerativeAI(
+            model=settings.gemini_chat_model,
+            temperature=0.0,
+            google_api_key=settings.gemini_api_key,
+            timeout=30,
+            max_retries=1,
+        )
+        messages = [
+            SystemMessage(
+                content=(
+                    "Given a medical chat history and a follow-up user question, "
+                    "rewrite the follow-up into a single, self-contained search query "
+                    "that explicitly names the medical condition, treatment, or subject "
+                    "being discussed. If the user switches to a new topic, keep the new topic. "
+                    "Do NOT answer the question. Return ONLY the rewritten query."
+                )
+            ),
+            HumanMessage(
+                content=(
+                    "Conversation history:\n"
+                    + "\n".join(recent)
+                    + f"\n\nFollow-up question:\n{question}\n\nStandalone search query:"
+                )
+            ),
+        ]
+        response = model.invoke(messages)
+        rewritten = extract_text(response.content).strip().strip('"').strip("'")
+        return rewritten or base
+    except Exception as exc:
+        print("Query rewrite fallback:", repr(exc), flush=True)
+        return base
 
 
 def retrieve(state: State):
-    query = (
-        state.get("question", "")
-        + " "
-        + state.get("image_description", "")
-    ).strip()
+    query = rewrite_query(
+        state.get("question", ""),
+        state.get("history", []),
+        state.get("image_description", ""),
+    )
+
+    if query != state.get("question", "").strip():
+        print(f"Rewritten retrieval query: {query!r}", flush=True)
 
     try:
-        results = search_kb(query)
+        raw_results = search_kb(query, top_k=10)
+
+        # Cap chunks per page (max 2) so overlapping windows from one page do not crowd top-5
+        results = []
+        page_counts: dict[int | None, int] = {}
+        for match in raw_results:
+            page = match.get("page")
+            if page_counts.get(page, 0) < 2:
+                results.append(match)
+                page_counts[page] = page_counts.get(page, 0) + 1
+            if len(results) >= 5:
+                break
 
         print(
-            f"Retrieved {len(results)} PDF passages.",
+            f"Retrieved {len(results)} PDF passages (from {len(raw_results)} candidates).",
             flush=True,
         )
 
-        return {"kb": results}
+        return {"kb": results, "rewritten_query": query}
 
     except Exception as exc:
         print("Pinecone retrieval error:", repr(exc), flush=True)
-        return {"kb": []}
+        return {"kb": [], "rewritten_query": query}
 
 
 def route(state: State):
@@ -115,9 +188,10 @@ def web_search(state: State):
             api_key=settings.tavily_api_key
         )
 
+        query_for_web = state.get("rewritten_query") or state["question"]
         response = client.search(
             query=(
-                state["question"]
+                query_for_web
                 + " clinical guidance reputable medical sources"
             ),
             search_depth="basic",
